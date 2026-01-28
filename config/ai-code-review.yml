@@ -1,0 +1,154 @@
+name: AI Code Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+# Prevent concurrent reviews on the same PR
+concurrency:
+  group: ai-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  ai-code-review:
+    name: AI Code Review
+    runs-on: ubuntu-latest
+    
+    # Don't run on draft PRs
+    if: github.event.pull_request.draft == false
+    
+    permissions:
+      contents: read
+      pull-requests: write
+      
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # Full history for better context
+          
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          
+      - name: Install Claude Code CLI
+        run: |
+          npm install -g @anthropic-ai/claude-code
+          claude --version
+
+      - name: Download Code Review Agents
+        run: |
+          # Create Claude Code directories
+          mkdir -p ~/.claude-code/agents
+          mkdir -p ~/.claude-code/commands
+
+          # Download agents from central repository
+          # Replace with your actual repository URL
+          # Replace with your organization's repository URL
+          AGENTS_REPO="https://raw.githubusercontent.com/YOUR_ORG/claude-code-review-setup/main"
+
+          # Download agent files
+          curl -sL "$AGENTS_REPO/agents/code-review-dispatcher.md" -o ~/.claude-code/agents/code-review-dispatcher.md
+          curl -sL "$AGENTS_REPO/agents/nodejs-code-reviewer.md" -o ~/.claude-code/agents/nodejs-code-reviewer.md
+          curl -sL "$AGENTS_REPO/agents/android-code-reviewer.md" -o ~/.claude-code/agents/android-code-reviewer.md
+          curl -sL "$AGENTS_REPO/agents/ios-code-reviewer.md" -o ~/.claude-code/agents/ios-code-reviewer.md
+
+          # Download command files
+          curl -sL "$AGENTS_REPO/commands/review-pr.md" -o ~/.claude-code/commands/review-pr.md
+
+          echo "✅ Downloaded code review agents:"
+          ls -la ~/.claude-code/agents/
+          ls -la ~/.claude-code/commands/
+
+      - name: Extract JIRA Issue from Branch
+        id: jira
+        run: |
+          # Extract JIRA issue key from branch name
+          # Supports formats: feature/PP-123-description, PP-123-description, bugfix/PP-123
+          BRANCH_NAME="${{ github.head_ref }}"
+          JIRA_ISSUE=$(echo "$BRANCH_NAME" | grep -oE '[A-Z]+-[0-9]+' | head -1 || echo "")
+          echo "issue=$JIRA_ISSUE" >> $GITHUB_OUTPUT
+          echo "Found JIRA issue: $JIRA_ISSUE"
+          
+      - name: Detect Tech Stack
+        id: stack
+        run: |
+          # Detect tech stack based on changed files
+          CHANGED_FILES=$(git diff --name-only origin/${{ github.base_ref }}...HEAD)
+          
+          STACK=""
+          
+          # Check for Node.js
+          if echo "$CHANGED_FILES" | grep -qE '\.(ts|js|mjs)$|package\.json'; then
+            STACK="nodejs"
+          fi
+          
+          # Check for Android
+          if echo "$CHANGED_FILES" | grep -qE '\.kt$|build\.gradle|AndroidManifest\.xml'; then
+            STACK="android"
+          fi
+          
+          # Check for iOS
+          if echo "$CHANGED_FILES" | grep -qE '\.swift$|\.xcodeproj'; then
+            STACK="ios"
+          fi
+          
+          echo "stack=$STACK" >> $GITHUB_OUTPUT
+          echo "Detected stack: $STACK"
+          
+      - name: Run AI Code Review
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ATLASSIAN_API_TOKEN: ${{ secrets.ATLASSIAN_API_TOKEN }}
+          ATLASSIAN_USER_EMAIL: ${{ secrets.ATLASSIAN_USER_EMAIL }}
+          MAX_MCP_OUTPUT_TOKENS: 50000
+        run: |
+          PR_NUMBER=${{ github.event.pull_request.number }}
+          JIRA_ISSUE="${{ steps.jira.outputs.issue }}"
+          REPO="${{ github.repository }}"
+          STACK="${{ steps.stack.outputs.stack }}"
+          
+          # Build command
+          CMD="claude review-pr $PR_NUMBER"
+          
+          if [ -n "$JIRA_ISSUE" ]; then
+            CMD="$CMD $JIRA_ISSUE"
+          fi
+          
+          CMD="$CMD --repo $REPO"
+          
+          if [ -n "$STACK" ]; then
+            CMD="$CMD --stack $STACK"
+          fi
+          
+          echo "Running: $CMD"
+          eval $CMD
+          
+      - name: Post Review Status
+        if: always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+            });
+            
+            // Check if AI review comment exists
+            const aiComment = comments.find(c => 
+              c.body.includes('🤖 AI Code Review') && 
+              c.user.type === 'Bot'
+            );
+            
+            if (!aiComment) {
+              // Post a fallback comment if review failed
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body: '⚠️ AI Code Review could not be completed. Please review manually.'
+              });
+            }
