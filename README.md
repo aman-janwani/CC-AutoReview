@@ -14,7 +14,7 @@ Automated PR code reviews powered by Claude AI. Supports **Node.js**, **Android*
 
 ### Step 2: Run Setup
 ```bash
-git clone https://github.com/anthropics/claude-code-review-setup.git
+git clone https://github.com/aman-janwani/CC-AutoReview.git
 cd claude-code-review-setup
 chmod +x setup.sh && ./setup.sh
 ```
