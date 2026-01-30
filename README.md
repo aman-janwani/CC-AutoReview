@@ -1,53 +1,89 @@
 # AI Code Review Agent
 
-Automated PR code reviews powered by Claude AI. Supports **Node.js**, **Android**, and **iOS** projects.
+Review your code with AI before you commit. No GitHub token needed for local reviews.
+
+```bash
+claude review           # Review uncommitted changes
+claude review --staged  # Review staged changes
+claude review -b main   # Review branch vs main
+```
 
 ---
 
-## Quick Start (3 Steps)
+## Installation
 
-### Step 1: Get a GitHub Token
-1. Go to **[github.com/settings/tokens](https://github.com/settings/tokens)**
-2. Click **"Generate new token (classic)"**
-3. Check `repo` and `read:org` scopes
-4. Copy the token
+### Quick Install (Local Review Only)
 
-### Step 2: Run Setup
 ```bash
 git clone https://github.com/aman-janwani/CC-AutoReview.git
 cd claude-code-review-setup
-chmod +x setup.sh && ./setup.sh
+chmod +x setup-local.sh && ./setup-local.sh
 ```
 
-### Step 3: Add Your Token
-```bash
-# Open the config file
-nano ~/.claude-code/mcp_settings.json
-
-# Replace <YOUR_GITHUB_PAT> with your token from Step 1
-# Save and exit (Ctrl+X, then Y, then Enter)
-```
-
-**Done!** Now authenticate and start reviewing:
+Then authenticate:
 ```bash
 claude auth login
-claude review-pr 123 --repo your-org/your-repo
 ```
+
+**That's it!** Start reviewing your code.
 
 ---
 
 ## Usage
 
+### Local Review (No GitHub Token!)
+
 ```bash
-# Basic review
-claude review-pr <PR_NUMBER> --repo <owner/repo>
+# Review all uncommitted changes
+claude review
 
-# With JIRA issue context
-claude review-pr <PR_NUMBER> <JIRA_KEY> --repo <owner/repo>
+# Review only staged changes (before commit)
+claude review --staged
+claude r -s              # short version
 
-# Examples
-claude review-pr 42 --repo facebook/react
-claude review-pr 42 PROJ-123 --repo my-company/my-api
+# Review your branch against main
+claude review --branch main
+claude r -b main         # short version
+
+# Review last 3 commits
+claude review --commit HEAD~3
+claude r -c HEAD~3       # short version
+
+# Review specific files
+claude review --files "src/**/*.ts"
+```
+
+### PR Review (Requires GitHub Token)
+
+```bash
+# Basic PR review
+claude review --pr 42 --repo owner/repo
+
+# With JIRA context
+claude review --pr 42 PROJ-123 --repo owner/repo
+```
+
+For PR reviews, see [Full Setup Guide](SETUP_GUIDE.md).
+
+---
+
+## Recommended Workflow
+
+```bash
+# 1. Make your changes
+vim src/feature.ts
+
+# 2. Stage changes
+git add .
+
+# 3. Review before committing
+claude r -s
+
+# 4. Fix any issues, then commit
+git commit -m "Add feature"
+
+# 5. Before pushing, review the branch
+claude r -b main
 ```
 
 ---
@@ -56,38 +92,83 @@ claude review-pr 42 PROJ-123 --repo my-company/my-api
 
 | Category | Checks |
 |----------|--------|
-| **Security** | OWASP Top 10, injection, secrets, auth |
-| **Performance** | N+1 queries, memory leaks, caching |
+| **Security** | Injection, secrets, auth issues, OWASP Top 10 |
+| **Performance** | N+1 queries, memory leaks, expensive ops |
 | **Code Quality** | Naming, DRY, SOLID, dead code |
-| **Architecture** | Patterns, separation of concerns |
-| **Testing** | Coverage, edge cases, mocking |
+| **Error Handling** | Missing catches, unhandled promises |
+| **Testing** | Missing tests, edge cases |
 
-**Severity Levels:**
-- 🔴 Critical - Must fix
-- 🟠 High - Should fix
-- 🟡 Medium - Fix soon
-- 🟢 Low - Nice to have
+### Severity Levels
+
+| Icon | Level | Meaning |
+|------|-------|---------|
+| 🔴 | Critical | Security/data loss - must fix |
+| 🟠 | High | Bugs, major issues - should fix |
+| 🟡 | Medium | Code quality - fix soon |
+| 🟢 | Low | Suggestions - optional |
 
 ---
 
-## Optional: Add JIRA Integration
+## Supported Languages
 
-To pull issue context from JIRA:
+| Stack | Auto-detected by |
+|-------|------------------|
+| **Node.js/TypeScript** | `*.ts`, `*.js`, `package.json` |
+| **Android (Kotlin)** | `*.kt`, `build.gradle.kts` |
+| **iOS (Swift)** | `*.swift`, `*.xcodeproj` |
 
-1. Get an API token from **[id.atlassian.com/manage-profile/security/api-tokens](https://id.atlassian.com/manage-profile/security/api-tokens)**
-
-2. Update `~/.claude-code/mcp_settings.json`:
-```json
-"atlassian": {
-  "command": "npx",
-  "args": ["-y", "@modelcontextprotocol/server-atlassian",
-           "--jira-url", "https://YOUR_ORG.atlassian.net"],
-  "env": {
-    "ATLASSIAN_API_TOKEN": "your-token-here",
-    "ATLASSIAN_USER_EMAIL": "your-email@company.com"
-  }
-}
+Force a specific stack with `--stack`:
+```bash
+claude review --stack nodejs
 ```
+
+---
+
+## Command Reference
+
+| Command | What it does |
+|---------|--------------|
+| `claude review` | Review uncommitted changes |
+| `claude review --staged` | Staged changes only |
+| `claude review --branch <base>` | Current branch vs base |
+| `claude review --commit <ref>` | From ref to HEAD |
+| `claude review --files <glob>` | Filter by file pattern |
+| `claude review --pr <n> --repo <r>` | GitHub PR review |
+| `claude r` | Alias for `review` |
+| `claude r -s` | Alias for `--staged` |
+| `claude r -b <branch>` | Alias for `--branch` |
+
+---
+
+## Pre-commit Hook (Optional)
+
+Auto-review staged changes before every commit:
+
+```bash
+# Create hook
+cat > .git/hooks/pre-commit << 'EOF'
+#!/bin/bash
+echo "🤖 Running AI code review..."
+claude review --staged
+read -p "Proceed with commit? (y/n) " -n 1 -r
+echo
+if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+    exit 1
+fi
+EOF
+
+chmod +x .git/hooks/pre-commit
+```
+
+---
+
+## GitHub Actions (Optional)
+
+For automated PR reviews, copy `config/ai-code-review.yml` to `.github/workflows/` and add secrets:
+- `ANTHROPIC_API_KEY`
+- `GH_PAT` (GitHub token)
+
+See [Full Setup Guide](SETUP_GUIDE.md) for details.
 
 ---
 
@@ -95,65 +176,39 @@ To pull issue context from JIRA:
 
 | Problem | Solution |
 |---------|----------|
-| `claude: command not found` | Run `npm install -g @anthropic-ai/claude-code` |
-| Connection errors | Check your token in `~/.claude-code/mcp_settings.json` |
-| Auth failed | Run `claude auth login` again |
+| `claude: not found` | Run `npm i -g @anthropic-ai/claude-code` |
+| Auth error | Run `claude auth login` |
+| Wrong stack detected | Use `--stack nodejs/android/ios` |
 
-**Debug mode:**
+Debug mode:
 ```bash
-export CLAUDE_DEBUG=true
-claude review-pr 42 --repo my-org/my-repo
+CLAUDE_DEBUG=true claude review
 ```
-
----
-
-## Automate with GitHub Actions
-
-Copy `config/ai-code-review.yml` to your repo at `.github/workflows/ai-code-review.yml`
-
-Add these secrets in repo settings:
-- `ANTHROPIC_API_KEY`
-- `ATLASSIAN_API_TOKEN` (optional)
-- `ATLASSIAN_USER_EMAIL` (optional)
-
----
-
-## Supported Tech Stacks
-
-| Stack | Reviewer | What It Checks |
-|-------|----------|----------------|
-| **Node.js** | `nodejs-code-reviewer` | Express, NestJS, Prisma, security, API design |
-| **Android** | `android-code-reviewer` | Kotlin, Compose, MVVM, Play Store guidelines |
-| **iOS** | `ios-code-reviewer` | Swift, SwiftUI, concurrency, App Store guidelines |
-
-Want more stacks? Add your own reviewer in `agents/` folder!
 
 ---
 
 ## Project Structure
 
 ```
-~/.claude-code/
-├── mcp_settings.json     # Your tokens go here
-├── agents/
-│   ├── nodejs-code-reviewer.md
-│   ├── android-code-reviewer.md
-│   └── ios-code-reviewer.md
-└── commands/
-    └── review-pr.md
+~/.claude/
+├── commands/
+│   ├── review.md      # Main review command
+│   └── r.md           # Short alias
+└── agents/
+    ├── code-review-dispatcher.md
+    ├── nodejs-code-reviewer.md
+    ├── android-code-reviewer.md
+    └── ios-code-reviewer.md
 ```
 
 ---
 
-## Contributing
+## Adding Custom Reviewers
 
-PRs welcome! You can:
-- Add reviewers for Python, Go, React, etc.
-- Improve review checklists
-- Add GitLab/Bitbucket support
+Create `~/.claude/agents/python-code-reviewer.md` and update the dispatcher.
 
 ---
 
 ## License
 
-MIT - Use freely!
+MIT
